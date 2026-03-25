@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Channels</title>
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#333333">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+
+<script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+<script src="https://cdn.jsdelivr.net/npm/interactjs/dist/interact.min.js"></script>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #ffffff;
+  color: #222;
+}
+
+.header {
+  padding: 15px;
+  text-align: center;
+  font-size: 20px;
+  font-weight: bold;
+  border-bottom: 1px solid #ddd;
+}
+
+/* ===== NOW PLAYING BAR ===== */
+#nowPlayingBar {
+  display: none;
+  position: sticky;
+  top: 0;
+  z-index: 999;
+  background: #1a1a2e;
+  color: white;
+  padding: 10px 16px;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+}
+
+#nowPlayingBar.active {
+  display: flex;
+}
+
+#nowPlayingDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #e74c3c;
+  animation: pulse 1.2s infinite;
+  flex-shrink: 0;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.7); }
+}
+
+#nowPlayingTitle {
+  flex: 1;
+  font-weight: bold;
+}
+
+#nowPlayingBar button {
+  background: rgba(255,255,255,0.15);
+  border: none;
+  color: white;
+  padding: 6px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 18px;
+}
+
+#nowPlayingBar button:hover {
+  background: rgba(255,255,255,0.3);
+}
+
+/* ===== MENU ===== */
+.menu {
+  padding: 20px;
+  text-align: center;
+  border-bottom: 1px solid #eee;
+}
+
+.menu.hidden { display: none; }
+
+.menu select {
+  padding: 8px;
+  width: 60%;
+  max-width: 400px;
+  border-radius: 6px;
+  border: 1px solid #ccc;
+  margin-bottom: 10px;
+}
+
+.menu-toggle-float {
+  position: fixed;
+  top: 15px;
+  right: 15px;
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: none;
+  background: #333;
+  color: white;
+  cursor: pointer;
+  display: none;
+  z-index: 1000;
+}
+
+.btn {
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: none;
+  cursor: pointer;
+  margin: 4px;
+  font-size: 13px;
+  transition: 0.2s ease;
+}
+
+.btn-add      { background: #007bff; color: white; }
+.btn-save     { background: #28a745; color: white; }
+.btn-closeall { background: #dc3545; color: white; }
+.btn-toggle   { background: #444;    color: white; }
+.btn:hover    { opacity: 0.85; }
+
+/* ===== GRID ===== */
+.video-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 15px;
+  padding: 20px;
+}
+
+/* ===== VIDEO CARD ===== */
+.video-container {
+  position: relative;
+  width: 420px;
+  height: 250px;
+  background: #000;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #ddd;
+}
+
+.video-title {
+  position: absolute;
+  top: 0;
+  width: 100%;
+  padding: 5px;
+  text-align: center;
+  background: rgba(0,0,0,0.6);
+  color: white;
+  font-size: 13px;
+  z-index: 5;
+}
+
+.controls {
+  position: absolute;
+  top: 30px;
+  left: 8px;
+  display: flex;
+  gap: 6px;
+  z-index: 10;
+}
+
+.controls button {
+  background: rgba(0,0,0,0.6);
+  border: none;
+  color: white;
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 13px;
+  transition: 0.2s;
+}
+
+.controls button:hover { background: rgba(0,0,0,0.85); }
+
+/* Unmute button highlight */
+.controls .btn-unmute {
+  background: rgba(231, 76, 60, 0.8);
+}
+.controls .btn-unmute.muted {
+  background: rgba(0,0,0,0.6);
+}
+
+video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.iframe-player {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+</style>
+</head>
+
+<body>
+
+<!-- NOW PLAYING BAR (sticky, shows active audio channel) -->
+<div id="nowPlayingBar">
+  <div id="nowPlayingDot"></div>
+  <span id="nowPlayingTitle">—</span>
+  <button onclick="toggleActiveAudio()" id="playPauseBtn">⏸</button>
+  <button onclick="stopActiveAudio()">⏹</button>
+</div>
+
+<div class="header">📡 Live Channels</div>
+
+<div class="menu" id="menu">
+  <select id="channelSelect">
+    <option value="">בחר ערוץ</option>
+    <option value="hls::Al Jazeera Mubasher::https://live-hls-web-ajm.getaj.net/AJM/index.m3u8">Al Jazeera Mubasher</option>
+    <option value="hls::Al Jazeera Arabic::https://live-hls-web-aja-fa.getaj.net/AJA/index.m3u8">Al Jazeera Arabic</option>
+    <option value="hls::Al-Manar Live::https://edge.fastpublish.me/https://d2xg1g9o5vns8m.cloudfront.net/out/v1/66d4ac8748ce4a9298b4e40e48d1ae2f/index.m3u8live/tracks-v2a1/mono.m3u8">Al-Manar Live</option>
+    <option value="hls::Alhadath::https://live.alarabiya.net/alarabiapublish/alhadath.smil/playlist.m3u8">Alhadath</option>
+    <option value="hls::AlArabiya::https://live.alarabiya.net/alarabiapublish/alarabiya.smil/playlist.m3u8">AlArabiya</option>
+    <option value="hls::KAN 11::https://kancdn.medonecdn.net/livehls/oil/kancdn-live/live/kan11/live.livx/playlist.m3u8">KAN 11</option>
+    <option value="hls::Channel 12::https://mako-streaming.akamaized.net/stream/hls/live/2033791/k12n12wad/profile/1/hdntl=exp=1772686322~acl=%2f*~data=hdntl~hmac=b72c03cb3ef98de291d0f7e9e07cf052bdcf3c4eac45722878395bb2797c9b6c/profileManifest.m3u8?_uid=6d5ad130-772a-4417-a078-f3b5e6734040&rK=b1&_did=W2041678300400ae64e8623c93b8faa2c328">Channel 12</option>
+    <option value="iframe::Channel 13::https://www.vdown.co.il/videostream/tv13.html">Channel 13</option>
+    <option value="hls::BBC News::https://vs-hls-push-ww-live.akamaized.net/x=4/i=urn:bbc:pips:service:bbc_news_channel_hd/t=3840/v=pv8/b=827008/a=pa4/b=128000/main.m3u8">BBC News</option>
+    <option value="hls::Bloomberg::https://www.bloomberg.com/media-manifest/streams/phoenix-us.m3u8">Bloomberg</option>
+  </select>
+  <br>
+  <button class="btn btn-add"      onclick="addChannel()">➕ Add</button>
+  <button class="btn btn-save"     onclick="saveLayout()">💾 Save</button>
+  <button class="btn btn-closeall" onclick="closeAllPlayers()">⛔ Close All</button>
+  <button class="btn btn-toggle"   onclick="toggleMenu()">⬆ Hide Menu</button>
+</div>
+
+<button id="menuFloatBtn" class="menu-toggle-float" onclick="toggleMenu()">⬇ Show Menu</button>
+
+<div class="video-grid" id="videoGrid"></div>
+
+<script>
+let streams = [];
+let activeAudioVideo = null;   // the <video> currently unmuted / "active"
+let activeAudioTitle = '';
+let wakeLock = null;
+
+// ── Wake Lock ──────────────────────────────────────────────
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator) {
+      wakeLock = await navigator.wakeLock.request('screen');
+    }
+  } catch {}
+}
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible') await requestWakeLock();
+});
+
+requestWakeLock();
+
+// ── Media Session ──────────────────────────────────────────
+function updateMediaSession(title) {
+  if (!('mediaSession' in navigator)) return;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: title,
+    artist: 'Live',
+    album: 'Live Channels',
+    artwork: [{ src: './icon-192.png', sizes: '192x192', type: 'image/png' }]
+  });
+  navigator.mediaSession.setActionHandler('play',  () => resumeActiveAudio());
+  navigator.mediaSession.setActionHandler('pause', () => pauseActiveAudio());
+  navigator.mediaSession.setActionHandler('stop',  () => stopActiveAudio());
+  navigator.mediaSession.playbackState = 'playing';
+}
+
+// ── Now Playing Bar ────────────────────────────────────────
+function setNowPlaying(title, video) {
+  activeAudioVideo = video;
+  activeAudioTitle = title;
+  document.getElementById('nowPlayingTitle').textContent = '🔊 ' + title;
+  document.getElementById('nowPlayingBar').classList.add('active');
+  document.getElementById('playPauseBtn').textContent = '⏸';
+  updateMediaSession(title);
+}
+
+function clearNowPlaying() {
+  activeAudioVideo = null;
+  activeAudioTitle = '';
+  document.getElementById('nowPlayingBar').classList.remove('active');
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none';
+}
+
+function toggleActiveAudio() {
+  if (!activeAudioVideo) return;
+  if (activeAudioVideo.paused) resumeActiveAudio();
+  else pauseActiveAudio();
+}
+
+function pauseActiveAudio() {
+  if (!activeAudioVideo) return;
+  activeAudioVideo.pause();
+  document.getElementById('playPauseBtn').textContent = '▶';
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+}
+
+function resumeActiveAudio() {
+  if (!activeAudioVideo) return;
+  activeAudioVideo.play();
+  document.getElementById('playPauseBtn').textContent = '⏸';
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+}
+
+function stopActiveAudio() {
+  if (activeAudioVideo) {
+    activeAudioVideo.muted = true;
+    // update unmute button in card
+    const container = activeAudioVideo.closest('.video-container');
+    if (container) {
+      const btn = container.querySelector('.btn-unmute');
+      if (btn) { btn.textContent = '🔇'; btn.classList.add('muted'); }
+    }
+  }
+  clearNowPlaying();
+}
+
+// ── Unmute / set active audio ──────────────────────────────
+function toggleMute(btn, title) {
+  const container = btn.closest('.video-container');
+  const video = container.querySelector('video');
+  if (!video) return;
+
+  const willUnmute = video.muted;
+
+  // Mute all other videos first
+  document.querySelectorAll('video').forEach(v => {
+    v.muted = true;
+    const c = v.closest('.video-container');
+    if (c) {
+      const b = c.querySelector('.btn-unmute');
+      if (b) { b.textContent = '🔇'; b.classList.add('muted'); }
+    }
+  });
+
+  if (willUnmute) {
+    video.muted = false;
+    btn.textContent = '🔊';
+    btn.classList.remove('muted');
+    setNowPlaying(title, video);
+    // make sure it's playing
+    video.play().catch(() => {});
+  } else {
+    // was unmuted → now muted (toggle off)
+    clearNowPlaying();
+  }
+}
+
+// ── ADD CHANNEL ────────────────────────────────────────────
+function addChannel() {
+  const select = document.getElementById('channelSelect');
+  const rawValue = select.value;
+  if (!rawValue) return;
+
+  const parts = rawValue.split('::');
+  const type  = parts[0];
+  const title = parts[1];
+  const url   = parts.slice(2).join('::');
+
+  if (streams.some(s => s.title === title)) return;
+
+  const container = document.createElement('div');
+  container.className = 'video-container';
+
+  if (type === 'iframe') {
+    container.innerHTML = `
+      <div class="video-title">${title}</div>
+      <div class="controls">
+        <button onclick="refreshIframe(this,'${url}')">⟳</button>
+        <button onclick="removeChannel(this,'${title}')">✖</button>
+      </div>
+      <iframe class="iframe-player" src="${url}" frameborder="0" scrolling="no"
+              allowfullscreen allow="autoplay"></iframe>
+    `;
+  } else {
+    container.innerHTML = `
+      <div class="video-title">${title}</div>
+      <div class="controls">
+        <button class="btn-unmute muted" onclick="toggleMute(this,'${title}')">🔇</button>
+        <button onclick="refreshChannel(this,'${url}','${title}')">⟳</button>
+        <button onclick="removeChannel(this,'${title}')">✖</button>
+      </div>
+      <video autoplay muted playsinline></video>
+    `;
+    const video = container.querySelector('video');
+    initHLS(video, url);
+
+    // Auto-reconnect on error
+    video.addEventListener('error', () => {
+      setTimeout(() => reconnectHLS(video, url), 5000);
+    });
+  }
+
+  document.getElementById('videoGrid').appendChild(container);
+  streams.push({ title, url, type });
+  makeResizable(container);
+  select.selectedIndex = 0;
+}
+
+// ── HLS ────────────────────────────────────────────────────
+function initHLS(video, url) {
+  if (Hls.isSupported()) {
+    const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+    hls.loadSource(url);
+    hls.attachMedia(video);
+    hls.on(Hls.Events.ERROR, (_, data) => {
+      if (data.fatal) {
+        setTimeout(() => reconnectHLS(video, url), 5000);
+      }
+    });
+    video.hlsInstance = hls;
+  } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    video.src = url;
+  }
+}
+
+function reconnectHLS(video, url) {
+  if (video.hlsInstance) {
+    video.hlsInstance.detachMedia();
+    video.hlsInstance.destroy();
+    video.hlsInstance = null;
+  }
+  initHLS(video, url);
+  // If this was the active audio, re-unmute
+  if (activeAudioVideo === video) {
+    video.muted = false;
+    video.play().catch(() => {});
+  }
+}
+
+// ── RESIZE ────────────────────────────────────────────────
+function makeResizable(container) {
+  interact(container).resizable({
+    edges: { left: true, right: true, bottom: true, top: true }
+  }).on('resizemove', e => {
+    container.style.width  = e.rect.width  + 'px';
+    container.style.height = e.rect.height + 'px';
+  });
+}
+
+// ── REMOVE ────────────────────────────────────────────────
+function removeChannel(btn, title) {
+  const container = btn.closest('.video-container');
+  const video = container.querySelector('video');
+  if (video?.hlsInstance) {
+    video.hlsInstance.detachMedia();
+    video.hlsInstance.destroy();
+  }
+  if (activeAudioVideo === video) clearNowPlaying();
+  container.remove();
+  streams = streams.filter(s => s.title !== title);
+}
+
+// ── REFRESH ───────────────────────────────────────────────
+function refreshChannel(btn, url, title) {
+  const container = btn.closest('.video-container');
+  const video = container.querySelector('video');
+  if (!video) return;
+  const wasActive = activeAudioVideo === video;
+  reconnectHLS(video, url);
+  if (wasActive) setNowPlaying(title, video);
+}
+
+function refreshIframe(btn, url) {
+  const container = btn.closest('.video-container');
+  const iframe = container.querySelector('iframe');
+  if (iframe) { iframe.src = ''; setTimeout(() => { iframe.src = url; }, 100); }
+}
+
+// ── CLOSE ALL ─────────────────────────────────────────────
+function closeAllPlayers() {
+  document.querySelectorAll('video').forEach(v => {
+    if (v.hlsInstance) { v.hlsInstance.detachMedia(); v.hlsInstance.destroy(); }
+  });
+  document.getElementById('videoGrid').innerHTML = '';
+  streams = [];
+  clearNowPlaying();
+}
+
+// ── SAVE / LOAD ───────────────────────────────────────────
+function saveLayout() {
+  localStorage.setItem('layout', JSON.stringify(streams));
+  alert('Saved');
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  // Register Service Worker
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  const saved = JSON.parse(localStorage.getItem('layout')) || [];
+  saved.forEach(s => {
+    document.getElementById('channelSelect').value = `${s.type}::${s.title}::${s.url}`;
+    addChannel();
+  });
+});
+
+// ── TOGGLE MENU ───────────────────────────────────────────
+function toggleMenu() {
+  const menu    = document.getElementById('menu');
+  const floatBtn = document.getElementById('menuFloatBtn');
+  menu.classList.toggle('hidden');
+  floatBtn.style.display = menu.classList.contains('hidden') ? 'block' : 'none';
+}
+</script>
+
+</body>
+</html>
